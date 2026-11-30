@@ -60,8 +60,7 @@ Typical contents:
 
 The terminal configs set how terminals look and behave and start `/bin/zsh`;
 they do not choose what runs inside it. The opt-in session tool described
-below does: after a restart it decides, per tab, what to resume, rerun, or
-leave as a plain shell (its README has the rules).
+below does; its README has the rules.
 
 `./install.sh` installs one terminal config. Choose it with
 `--terminal=ghostty|kitty|konsole|none` or `DOTFILES_TERMINAL=...`;
