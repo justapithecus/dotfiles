@@ -12,8 +12,10 @@ MANAGED="$SSH_DIR/dotfiles.conf"
 CONFIG="$SSH_DIR/config"
 INCLUDE_LINE='Include ~/.ssh/dotfiles.conf'
 
+# Files that exist only until the step that needs them completes.
 staged=""
-trap '[[ -z "$staged" ]] || rm -f "$staged"' EXIT
+pending_backup=""
+trap 'rm -f ${staged:+"$staged"} ${pending_backup:+"$pending_backup"}' EXIT
 
 refuse() {
   echo "  ✗ $1" >&2
@@ -28,50 +30,86 @@ safe_for_ssh() {
   [[ "$owner" == "$(id -u)" || "$owner" == 0 ]] && (( (8#$mode & 8#022) == 0 ))
 }
 
-# Prints the resolved settings that show whether the kierkegaard entry applies.
-kierkegaard_settings() {
-  ssh -F "$1" -G kierkegaard 2>/dev/null | grep -E '^(user|serveraliveinterval|serveralivecountmax) ' | sort
+# A directory whose entries only its owner can change: owned by the user, not group- or world-writable, and on
+# macOS without an ACL, since an ACL can let another account replace entries whatever the mode says.
+owner_only_dir() {
+  local owner mode
+  owner="$(stat -c %u "$1" 2>/dev/null || stat -f %u "$1")"
+  mode="$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")"
+  [[ "$owner" == "$(id -u)" ]] && (( (8#$mode & 8#022) == 0 )) || return 1
+  if [[ "$(uname -s)" == Darwin ]]; then
+    ! ls -led "$1" | tail -n +2 | grep -q .
+  fi
 }
 
-# Writes standard input to $1 through a staged file beside it, so $1 is either the old file or the complete new one.
-# With $2 set to "keep", a differing existing file is copied to a backup once the staged file is complete.
-publish() {
-  local backup
+# Prints the settings that show whether the kierkegaard entry applies; fails when OpenSSH cannot resolve the host.
+kierkegaard_settings() {
+  local out
+  out="$(ssh -F "$1" -G kierkegaard 2>/dev/null)" || return 1
+  printf '%s\n' "$out" | grep -E '^(user|serveraliveinterval|serveralivecountmax) ' | sort
+}
+
+# Writes standard input to a staged file beside $1, whose path the global $staged holds.
+stage() {
   staged="$(mktemp "$(dirname "$1")/.$(basename "$1").new.XXXXXX")"
   cat > "$staged"
   chmod 600 "$staged"
-  if [[ "${2:-}" == keep && -f "$1" ]] && ! cmp -s "$staged" "$1"; then
-    backup="$(mktemp "$1.bak.XXXXXX")"
-    cp -p "$1" "$backup"
-    echo "  → Kept the previous $(basename "$1") at $backup"
-  fi
-  mv -f "$staged" "$1"
-  staged=""
 }
 
 echo "  → Installing SSH host entries"
+command -v ssh >/dev/null 2>&1 || refuse "ssh is not installed"
 
 if [[ -L "$SSH_DIR" || ( -e "$SSH_DIR" && ! -d "$SSH_DIR" ) ]]; then
-  refuse "$SSH_DIR exists but is not a directory"
+  refuse "$SSH_DIR must be a directory, not a link or a file"
 fi
-if [[ -L "$MANAGED" || ( -e "$MANAGED" && ! -f "$MANAGED" ) ]]; then
-  refuse "$MANAGED exists but is not a regular file"
+if [[ -d "$SSH_DIR" ]] && ! owner_only_dir "$SSH_DIR"; then
+  refuse "$SSH_DIR must be owned by you, not writable by group or others, and without an ACL"
+fi
+if [[ -L "$MANAGED" || ( -e "$MANAGED" && ! ( -f "$MANAGED" && -r "$MANAGED" ) ) ]]; then
+  refuse "$MANAGED must be a readable regular file, not a link"
 fi
 [[ -e "$SSH_DIR" ]] || mkdir -m 700 "$SSH_DIR"
 
-# A copy that OpenSSH would refuse to include is republished even when its content already matches.
+# The managed file: replaced when it differs or when OpenSSH would refuse to include it. The copy that was read is
+# kept as a backup when it differs; the backup counts only once the replacement is in place.
 if ! cmp -s "$SOURCE" "$MANAGED" || ! safe_for_ssh "$MANAGED"; then
-  publish "$MANAGED" keep < "$SOURCE"
+  stage "$MANAGED" < "$SOURCE"
+  if [[ -f "$MANAGED" ]] && ! cmp -s "$staged" "$MANAGED"; then
+    pending_backup="$(mktemp "$MANAGED.bak.XXXXXX")"
+    cp -p "$MANAGED" "$pending_backup"
+  fi
+  mv -f "$staged" "$MANAGED"
+  staged=""
+  if [[ -n "$pending_backup" ]]; then
+    echo "  → Kept the previous dotfiles.conf at $pending_backup"
+    pending_backup=""
+  fi
 fi
 
+# The config: created only when absent. A hard link fails if the name exists, so another writer's new config wins.
 if [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]]; then
-  publish "$CONFIG" < <(printf '%s\n' "$INCLUDE_LINE")
-  echo "  → Created $CONFIG with the dotfiles include"
-elif [[ -f "$CONFIG" && ! -L "$CONFIG" ]] && safe_for_ssh "$CONFIG" &&
-  [[ "$(kierkegaard_settings "$CONFIG")" == "$(kierkegaard_settings "$SOURCE")" ]]; then
-  : # the entries already apply
-else
-  echo "  ! The entries in $MANAGED do not apply yet. Add this line at the top of $CONFIG, above any Host or Match line:"
+  stage "$CONFIG" < <(printf '%s\n' "$INCLUDE_LINE")
+  if ln "$staged" "$CONFIG" 2>/dev/null; then
+    rm -f "$staged"
+    staged=""
+    echo "  → Created $CONFIG with the dotfiles include"
+    echo "  ✔ SSH host entries installed"
+    exit 0
+  fi
+  rm -f "$staged"
+  staged=""
+fi
+
+if [[ -L "$CONFIG" || ! -f "$CONFIG" ]] || ! safe_for_ssh "$CONFIG"; then
+  echo "  ! Did not evaluate $CONFIG: it is a link, not a regular file, or a file OpenSSH would refuse."
+  echo "    Check it, and if it lacks the include, add this line above its first Host or Match line:"
+  echo "      $INCLUDE_LINE"
+elif ! expected="$(kierkegaard_settings "$SOURCE")" || ! actual="$(kierkegaard_settings "$CONFIG")"; then
+  echo "  ! OpenSSH could not resolve kierkegaard, so the installer could not check $CONFIG."
+  echo "    If it lacks the include, add this line above its first Host or Match line:"
+  echo "      $INCLUDE_LINE"
+elif [[ "$actual" != "$expected" ]]; then
+  echo "  ! The entries in $MANAGED do not apply yet. Add this line above the first Host or Match line of $CONFIG:"
   echo "      $INCLUDE_LINE"
 fi
 
