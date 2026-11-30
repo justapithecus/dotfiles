@@ -17,7 +17,8 @@ fi
 
 # Names are restricted to a safe set, since they are interpolated into a remote shell command and an AppleScript.
 safe_name() {
-  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]   # no leading '-': it would read as an option
+  # No '.' (tmux cannot target it: `-t =a.b` looks for pane b) and no leading '-' (it would read as an option).
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
 }
 
 attach() {
