@@ -34,10 +34,17 @@ kierkegaard_settings() {
 }
 
 # Writes standard input to $1 through a staged file beside it, so $1 is either the old file or the complete new one.
+# With $2 set to "keep", a differing existing file is copied to a backup once the staged file is complete.
 publish() {
+  local backup
   staged="$(mktemp "$(dirname "$1")/.$(basename "$1").new.XXXXXX")"
   cat > "$staged"
   chmod 600 "$staged"
+  if [[ "${2:-}" == keep && -f "$1" ]] && ! cmp -s "$staged" "$1"; then
+    backup="$(mktemp "$1.bak.XXXXXX")"
+    cp -p "$1" "$backup"
+    echo "  → Kept the previous $(basename "$1") at $backup"
+  fi
   mv -f "$staged" "$1"
   staged=""
 }
@@ -52,13 +59,9 @@ if [[ -L "$MANAGED" || ( -e "$MANAGED" && ! -f "$MANAGED" ) ]]; then
 fi
 [[ -e "$SSH_DIR" ]] || mkdir -m 700 "$SSH_DIR"
 
-if ! cmp -s "$SOURCE" "$MANAGED"; then
-  if [[ -f "$MANAGED" ]]; then
-    backup="$(mktemp "$SSH_DIR/dotfiles.conf.bak.XXXXXX")"
-    cp -p "$MANAGED" "$backup"
-    echo "  → Kept the previous dotfiles.conf at $backup"
-  fi
-  publish "$MANAGED" < "$SOURCE"
+# A copy that OpenSSH would refuse to include is republished even when its content already matches.
+if ! cmp -s "$SOURCE" "$MANAGED" || ! safe_for_ssh "$MANAGED"; then
+  publish "$MANAGED" keep < "$SOURCE"
 fi
 
 if [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]]; then
