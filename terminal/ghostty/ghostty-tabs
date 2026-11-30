@@ -20,10 +20,16 @@ fi
 ensure_terminfo() {
   ssh "$host" 'infocmp xterm-ghostty >/dev/null 2>&1' && return
   echo "ghostty-tabs: installing xterm-ghostty terminfo on $host" >&2
-  infocmp -x xterm-ghostty | ssh "$host" 'tic -x - 2>/dev/null'
+  infocmp -x xterm-ghostty | ssh "$host" 'mkdir -p ~/.terminfo && tic -x -o ~/.terminfo -'
+}
+
+# Names are restricted to a safe set, since they are interpolated into a remote shell command and an AppleScript.
+safe_name() {
+  [[ "$1" =~ ^[A-Za-z0-9_.-]+$ ]]
 }
 
 attach() {
+  safe_name "$1" || { echo "ghostty-tabs: unsupported session name: $1" >&2; exit 2; }
   exec ssh -t "$host" "tmux attach -t '=$1'"
 }
 
@@ -43,7 +49,8 @@ case "${1:-}" in
 esac
 
 ensure_terminfo
-sessions=$(ssh "$host" "tmux list-sessions -F '#{?session_attached,,#{session_name}}'" | sed '/^$/d')
+# No tmux server (or no sessions) makes list-sessions fail; that is the empty case below, not an error.
+sessions=$(ssh "$host" "tmux list-sessions -F '#{?session_attached,,#{session_name}}' 2>/dev/null || true" | sed '/^$/d')
 if [[ -z "$sessions" ]]; then
   echo "ghostty-tabs: every session on $host already has a tab (or there are none): ghostty-tabs --list" >&2
   exit 0
@@ -55,14 +62,22 @@ as='tell application "Ghostty"
   activate
   if (count of windows) is 0 then
     set win to new window with configuration (new surface configuration)
+    set fresh to true
   else
     set win to front window
+    set fresh to false
   end if
 '
 opened=()
 while IFS= read -r s; do
-  [[ "$s" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "ghostty-tabs: skipping session with unusual name: $s" >&2; continue; }
-  as+="  set t to new tab in win with configuration (new surface configuration)
+  safe_name "$s" || { echo "ghostty-tabs: skipping session with unusual name: $s" >&2; continue; }
+  # A window opened just now already has a tab: the first session takes it.
+  as+="  if fresh then
+    set t to selected tab of win
+    set fresh to false
+  else
+    set t to new tab in win with configuration (new surface configuration)
+  end if
   input text \"'$self' $s\" to focused terminal of t
   send key \"enter\" to focused terminal of t
 "
