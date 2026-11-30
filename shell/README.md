@@ -9,9 +9,11 @@ Zsh configuration with ZDOTDIR-based layout and Starship prompt.
 - `ssh/`: Managed SSH host entries. `ssh/install.sh` (run by the root installer) copies `ssh/dotfiles.conf` to
   `~/.ssh/dotfiles.conf`. When `ssh -G` shows that the entries do not yet apply, it puts
   `Include ~/.ssh/dotfiles.conf` at the top of `~/.ssh/config`, after a backup, and keeps the change only if
-  `ssh -G` then applies the entries and resolves an unrelated host as before. Before it changes anything, it
-  refuses a linked or non-regular `~/.ssh`, `~/.ssh/config`, or `~/.ssh/dotfiles.conf`. The `kierkegaard`
-  entry needs Tailscale with MagicDNS and Tailscale SSH on that host.
+  `ssh -G` then applies the entries and resolves an unrelated host as before; otherwise it rolls every change
+  back. Before it changes anything, it requires `~/.ssh`, when present, to be a readable, writable, and
+  searchable directory, and `~/.ssh/config` and `~/.ssh/dotfiles.conf`, when present, to be regular files that
+  are not links; the config must also pass OpenSSH's own owner and permission check. The `kierkegaard` entry
+  needs Tailscale with MagicDNS and Tailscale SSH on that host.
 - `zsh/`: Zsh configuration modules.
 
 ## Install
