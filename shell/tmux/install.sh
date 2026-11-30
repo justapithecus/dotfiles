@@ -24,3 +24,17 @@ if [[ ! -f "$TMUX_DEST/tmux.local.conf" ]]; then
 fi
 
 echo "  ✔ tmux config installed"
+
+# tmux-session: sessions and agent conversations that survive a reboot (Linux with systemd only).
+if [[ "$(uname -s)" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
+  UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  mkdir -p "$HOME/.local/bin" "$UNIT_DIR"
+  install -m 0755 "$SCRIPT_DIR/tmux-session" "$HOME/.local/bin/tmux-session"
+  install -m 0644 "$SCRIPT_DIR/tmux-session.service" "$UNIT_DIR/tmux-session.service"
+  systemctl --user daemon-reload
+  systemctl --user enable tmux-session.service
+  echo "  ✔ tmux-session installed and tmux-session.service enabled"
+  if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != "yes" ]]; then
+    echo "  → tmux-session.service starts at boot only with lingering: loginctl enable-linger $USER"
+  fi
+fi
