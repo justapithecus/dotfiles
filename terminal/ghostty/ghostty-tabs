@@ -17,7 +17,7 @@ fi
 
 # Names are restricted to a safe set, since they are interpolated into a remote shell command and an AppleScript.
 safe_name() {
-  [[ "$1" =~ ^[A-Za-z0-9_.-]+$ ]]
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]   # no leading '-': it would read as an option
 }
 
 attach() {
@@ -45,7 +45,7 @@ list='out=$(tmux list-sessions -F "#{?session_attached,,#{session_name}}" 2>&1) 
   *) printf "%s\n" "$out" >&2; exit 1 ;;
 esac
 printf "%s\n" "$out"'
-sessions=$(ssh "$host" "$list" | sed '/^$/d')
+sessions=$(ssh "$host" sh -s <<< "$list" | sed '/^$/d')   # sh, whatever the remote login shell
 if [[ -z "$sessions" ]]; then
   echo "ghostty-tabs: every session on $host already has a tab (or there are none): ghostty-tabs --list" >&2
   exit 0

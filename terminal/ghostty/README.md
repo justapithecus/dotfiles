@@ -42,4 +42,4 @@ terminfo installed there, or tmux refuses to attach.
 
 - Needs Ghostty 1.3.0 or newer (AppleScript); check with `osascript -e 'tell application "Ghostty" to get version'`.
 - Clipboard images can't be pasted into a remote program, which reads the remote clipboard.
-- Session names other than letters, digits, `.`, `_`, and `-` are skipped.
+- Session names other than letters, digits, `.`, `_`, and `-` (not leading) are skipped.
