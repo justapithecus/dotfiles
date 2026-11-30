@@ -79,6 +79,8 @@ plain shell.
   restore service.
 - Plasma's own session restore reopens Konsole without the programs that were running; those windows are
   closed during a login restore and replaced.
+- Window placement is read back from a KWin script's `print()` in the journal: the user journal first,
+  then the system journal, because journald can stop writing the user's file.
 - The unit is wanted by `xdg-desktop-autostart.target`. Hooking it to `plasma-workspace.target` creates an
   ordering cycle with `plasma-restoresession.service`, and systemd silently drops the job.
 - Screen names differ between X11 and Wayland (e.g. `DP-0` vs `DP-1`), so a snapshot taken under one and
