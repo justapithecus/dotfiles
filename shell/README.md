@@ -9,7 +9,7 @@ Zsh configuration with ZDOTDIR-based layout and Starship prompt.
 - `ssh/`: Managed SSH host entries. `ssh/install.sh` (run by the root installer) owns one file,
   `~/.ssh/dotfiles.conf`, and replaces it when it differs from `ssh/dotfiles.conf` or OpenSSH would refuse it,
   keeping the copy it read as `dotfiles.conf.bak.*` when that differs. It requires `~/.ssh` to be a real
-  directory (not a link), owned by you, not writable by group or others, and without an ACL, and
+  directory (not a link), owned by you, not writable by group or others, and on macOS without an ACL, and
   `~/.ssh/dotfiles.conf`, if present, to be a readable regular file (not a link). It creates `~/.ssh/config`
   with `Include ~/.ssh/dotfiles.conf` only when no config exists, and never edits an existing one. When
   `ssh -G` shows that the entries do not apply, it prints that line to add above the config's first `Host` or

@@ -38,7 +38,10 @@ owner_only_dir() {
   mode="$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")"
   [[ "$owner" == "$(id -u)" ]] && (( (8#$mode & 8#022) == 0 )) || return 1
   if [[ "$(uname -s)" == Darwin ]]; then
-    ! ls -led "$1" | tail -n +2 | grep -q .
+    local listing
+    # macOS's own ls lists ACL entries after the first line; a failed listing proves nothing, so it refuses.
+    listing="$(/bin/ls -led "$1")" || return 1
+    [[ "$(printf '%s\n' "$listing" | wc -l | tr -d ' ')" == 1 ]]
   fi
 }
 
@@ -62,13 +65,14 @@ command -v ssh >/dev/null 2>&1 || refuse "ssh is not installed"
 if [[ -L "$SSH_DIR" || ( -e "$SSH_DIR" && ! -d "$SSH_DIR" ) ]]; then
   refuse "$SSH_DIR must be a directory, not a link or a file"
 fi
-if [[ -d "$SSH_DIR" ]] && ! owner_only_dir "$SSH_DIR"; then
-  refuse "$SSH_DIR must be owned by you, not writable by group or others, and without an ACL"
+[[ -e "$SSH_DIR" ]] || mkdir -m 700 "$SSH_DIR"
+# Checked after creation too: on macOS a new directory can inherit an ACL from $HOME.
+if ! owner_only_dir "$SSH_DIR"; then
+  refuse "$SSH_DIR must be owned by you, not writable by group or others, and on macOS without an ACL"
 fi
 if [[ -L "$MANAGED" || ( -e "$MANAGED" && ! ( -f "$MANAGED" && -r "$MANAGED" ) ) ]]; then
   refuse "$MANAGED must be a readable regular file, not a link"
 fi
-[[ -e "$SSH_DIR" ]] || mkdir -m 700 "$SSH_DIR"
 
 # The managed file: replaced when it differs or when OpenSSH would refuse to include it. The copy that was read is
 # kept as a backup when it differs; the backup counts only once the replacement is in place.
@@ -80,16 +84,17 @@ if ! cmp -s "$SOURCE" "$MANAGED" || ! safe_for_ssh "$MANAGED"; then
   fi
   mv -f "$staged" "$MANAGED"
   staged=""
-  if [[ -n "$pending_backup" ]]; then
-    echo "  → Kept the previous dotfiles.conf at $pending_backup"
-    pending_backup=""
-  fi
+  # The replacement is in place, so the backup is now the only copy of the previous file: release it first.
+  kept="$pending_backup"
+  pending_backup=""
+  [[ -z "$kept" ]] || echo "  → Kept the previous dotfiles.conf at $kept"
 fi
 
-# The config: created only when absent. A hard link fails if the name exists, so another writer's new config wins.
+# The config: created only when absent. `link` names its destination exactly and fails if anything holds that
+# name, so another writer's new config, directory, or link wins.
 if [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]]; then
   stage "$CONFIG" < <(printf '%s\n' "$INCLUDE_LINE")
-  if ln "$staged" "$CONFIG" 2>/dev/null; then
+  if link "$staged" "$CONFIG" 2>/dev/null; then
     rm -f "$staged"
     staged=""
     echo "  → Created $CONFIG with the dotfiles include"
@@ -98,6 +103,9 @@ if [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]]; then
   fi
   rm -f "$staged"
   staged=""
+  if [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]]; then
+    refuse "could not create $CONFIG; add this line to a new $CONFIG by hand: $INCLUDE_LINE"
+  fi
 fi
 
 if [[ -L "$CONFIG" || ! -f "$CONFIG" ]] || ! safe_for_ssh "$CONFIG"; then
