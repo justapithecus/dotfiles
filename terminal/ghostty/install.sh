@@ -17,3 +17,10 @@ if [[ -s "$APP_SUPPORT_CFG" ]]; then
 fi
 
 echo "✔ Ghostty config installed (reload in Ghostty with Cmd+Shift+,)"
+
+# ghostty-tabs: native tabs for a remote host's tmux sessions (macOS AppleScript).
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  mkdir -p "$HOME/.local/bin"
+  install -m 0755 "$DOTFILES_DIR/ghostty-tabs" "$HOME/.local/bin/ghostty-tabs"
+  echo "✔ ghostty-tabs installed (set GHOSTTY_TABS_HOST; see terminal/ghostty/README.md)"
+fi
