@@ -1,0 +1,17 @@
+[Unit]
+Description=tmux server restored from and saved to the tmux-session snapshot
+# Starts at boot without a login only with lingering (loginctl enable-linger).
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The tmux server forks into this unit's cgroup, so it lives until the unit stops. A failed restore must not fail
+# the unit (ExecStop would then never save), and the server needs a session to stay up when there is no snapshot.
+ExecStart=/bin/sh -c 'if [ -f "%S/tmux-session/snapshot.json" ]; then %h/.local/bin/tmux-session restore || true; fi; tmux has-session 2>/dev/null || tmux new-session -d -s main'
+# Runs before the unit's processes are stopped, so the agents are still there to be recorded.
+ExecStop=%h/.local/bin/tmux-session save
+TimeoutStartSec=300
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

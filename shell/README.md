@@ -31,6 +31,36 @@ This sets up:
 | `keybindings.zsh` | Key bindings (emacs mode, etc.)      |
 | `word-jump.zsh`   | Word navigation tweaks               |
 
+## tmux-session (Linux)
+
+Keeps tmux sessions, and the Claude Code and Codex conversations in them, across reboots, so a machine reached
+over SSH can be updated and restarted without losing them. `shell/tmux/install.sh` copies `tmux-session` to
+`~/.local/bin/` and enables `tmux-session.service`; with lingering (`loginctl enable-linger $USER`) the unit
+starts at boot without a login.
+
+At startup the unit restores the last snapshot (if any) and otherwise opens an empty `main` session, so a tmux
+server is always up for `tmux attach`. At shutdown it runs `tmux-session save` before its processes are
+stopped, so `sudo zypper dup && sudo reboot` brings everything back.
+
+| Saved | Restored as |
+| --- | --- |
+| Session name, window order, name, working directory, active window | Same, detached |
+| Claude Code window | `claude … --resume <id> --name <window name>` in the directory the session was in |
+| Codex window | `codex resume <id>` of the rollout file it was writing |
+| Viewer or editor on the replay allowlist (`nvim`, `less`, `htop`, …; extend with `TMUX_SESSION_REPLAY`) | Same command line |
+| Anything else, including `sudo` | Plain shell that prints the command it was running — never replayed unattended |
+| Split window | Its active pane only |
+
+Restored commands start one every 20 seconds (`--stagger`), most recently active conversation first; Ctrl-C
+during a window's countdown skips it. A conversation already running elsewhere is not resumed twice. Each
+restore archives its snapshot under `~/.local/state/tmux-session/restored-*`, so a power cut (no shutdown
+save) leaves nothing to restore at the next boot.
+
+```sh
+tmux-session save [SNAPSHOT]
+tmux-session restore [SNAPSHOT] [--stagger SECONDS]
+```
+
 ## Prompt
 
 Uses [Starship](https://starship.rs/) with a minimal format:
