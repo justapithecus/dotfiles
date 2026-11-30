@@ -58,13 +58,22 @@ Typical contents:
 - Ghostty, Kitty, and Konsole configs (`terminal/ghostty/`, `terminal/kitty/`, `terminal/konsole/`)
 - terminal appearance and behavior settings
 
-This directory affects how terminals look and behave, not what they execute.
+The terminal configs set how terminals look and behave and start `/bin/zsh`;
+they do not choose what runs inside it. The opt-in session tool described
+below does: after a restart it reopens tabs, resumes the agent
+conversations it identified, starts Claude Code or Codex fresh where it
+could not identify one, reruns allowlisted viewers and editors, and opens
+a plain shell in place of anything else.
 
 `./install.sh` installs one terminal config. Choose it with
 `--terminal=ghostty|kitty|konsole|none` or `DOTFILES_TERMINAL=...`;
 otherwise it uses Konsole on Linux and, on macOS, Ghostty if installed,
 then Kitty. To switch later, run that terminal's installer directly,
 e.g. `bash terminal/kitty/install.sh`.
+
+`terminal/konsole/session/` saves and restores Konsole windows, tabs, and the
+agent conversations in them across a restart. It is openSUSE-only and not
+run by `./install.sh`; see its README.
 
 ---
 
@@ -96,6 +105,13 @@ rm -rf dotfiles-main
 ## `fonts/`
 
 Font assets used by the terminal and editor configurations.
+
+---
+
+## `voice/`
+
+Push-to-talk speech-to-text with [Handy](https://github.com/cjpais/Handy),
+fully offline. `./install.sh` runs `voice/install.sh`; see `voice/README.md`.
 
 ---
 

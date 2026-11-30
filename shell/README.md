@@ -15,6 +15,10 @@ Zsh configuration with ZDOTDIR-based layout and Starship prompt.
   `ssh -G` shows that the entries do not apply, it prints that line to add above the config's first `Host` or
   `Match` line; when the config is a link or a file OpenSSH would refuse, it says that it did not evaluate it.
   The `kierkegaard` entry needs Tailscale with MagicDNS and Tailscale SSH on that host.
+- `tmux/`: tmux config, installed to `~/.config/tmux/tmux.conf` (local overrides go in `tmux.local.conf`).
+  On Linux with a reachable user systemd manager, `tmux/install.sh` also installs `tmux-session` and enables
+  `tmux-session.service`, which saves tmux sessions and their agent conversations and restores them after a
+  reboot.
 - `zsh/`: Zsh configuration modules.
 
 ## Install
