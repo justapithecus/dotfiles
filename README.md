@@ -61,9 +61,10 @@ Typical contents:
 The terminal configs set how terminals look and behave and start `/bin/zsh`;
 they do not choose what runs inside it. The opt-in session tool described
 below does: after a restart it reopens tabs, resumes the agent
-conversations it identified, starts Claude Code or Codex fresh where it
-could not identify one, reruns allowlisted viewers and editors, and opens
-a plain shell in place of anything else.
+conversations it identified, reruns the original Claude Code or Codex
+command where it could not identify one (without Claude Code's resume
+flags, so a plain `claude` or `codex` starts fresh), reruns allowlisted
+viewers and editors, and opens a plain shell in place of anything else.
 
 `./install.sh` installs one terminal config. Choose it with
 `--terminal=ghostty|kitty|konsole|none` or `DOTFILES_TERMINAL=...`;
