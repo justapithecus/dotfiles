@@ -131,6 +131,12 @@ echo "▶ Installing Tmux config"
 bash "$DOTFILES_DIR/shell/tmux/install.sh"
 
 # ----------------------------
+# SSH host entries
+# ----------------------------
+echo "▶ Installing SSH host entries"
+bash "$DOTFILES_DIR/shell/ssh/install.sh"
+
+# ----------------------------
 # Set default shell (Linux only — macOS defaults to zsh)
 # ----------------------------
 if [[ "$OS" == "Linux" && "$SHELL" != *zsh ]]; then
