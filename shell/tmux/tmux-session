@@ -40,6 +40,7 @@ PRIVILEGED = {"sudo", "doas", "pkexec", "su", "run0"}
 REPLAY_ALLOWLIST = {"nvim", "vim", "vi", "hx", "less", "man", "htop", "btop", "top", "lazygit", "tig"}
 REPLAY_ALLOWLIST |= {p for p in os.environ.get("TMUX_SESSION_REPLAY", "").split(":") if p}
 LAUNCHER_SHELLS = {"bash", "zsh", "ksh", "sh", "dash"}
+PENDING_SUFFIX = ".pending.json"
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 __doc__ %= {"stagger": STAGGER_SECONDS, "snapshot": DEFAULT_SNAPSHOT.replace(os.path.expanduser("~"), "~", 1),
@@ -185,9 +186,10 @@ def claude_config_dir(program):
     return os.path.expanduser(f"~/.{program}")
 
 
-def newest_claude_transcript(projects_dir, cwd, since):
-    """(session id, mtime) of the transcript written most recently since `since`, preferring cwd's project."""
-    for project in (re.sub(r"[^A-Za-z0-9]", "-", cwd), "*"):
+def newest_claude_transcript(projects_dir, cwd, since, any_project):
+    """(session id, mtime) of the transcript written most recently since `since` in cwd's project, or, when
+    `any_project` (no other process could have written one), in any project."""
+    for project in (re.sub(r"[^A-Za-z0-9]", "-", cwd), "*")[:2 if any_project else 1]:
         transcripts = [t for t in glob.glob(os.path.join(projects_dir, project, "*.jsonl")) if os.path.getmtime(t) >= since]
         if transcripts:
             newest = max(transcripts, key=os.path.getmtime)
@@ -249,9 +251,11 @@ def tab_command(shell_pid, fg_pid, shell_cwd):
             pass
         # No pid registry (e.g. a wrapper running Claude Code in its own pid namespace). /clear moves a session to a
         # new id without restarting, so take the transcript written last — only if no sibling could have written it.
-        siblings = [p for p in pids() if proc_argv(p)[:1] and os.path.basename(proc_argv(p)[0]) == program and proc_cwd(p) == cwd]
-        if len(siblings) <= 1:
-            session, written = newest_claude_transcript(os.path.join(config, "projects"), cwd, time.time() - proc_age(fg_pid))
+        same_program = [p for p in pids() if proc_argv(p)[:1] and os.path.basename(proc_argv(p)[0]) == program]
+        if len([p for p in same_program if proc_cwd(p) == cwd]) <= 1:
+            # Outside cwd's project, any other process of the program could have written the newest transcript.
+            session, written = newest_claude_transcript(os.path.join(config, "projects"), cwd,
+                                                         time.time() - proc_age(fg_pid), len(same_program) <= 1)
             if session:
                 return strip_resume_flags(argv) + ["--resume", session], cwd, written, None
 
@@ -263,8 +267,10 @@ def tab_command(shell_pid, fg_pid, shell_cwd):
 
     # An agent whose conversation couldn't be identified starts fresh; viewers and editors on the allowlist are
     # replayed as-is. Neither has a recent activity time, so they start after the resumed conversations.
-    if program.startswith("claude") or program == "codex" or program in REPLAY_ALLOWLIST:
+    if program.startswith("claude") or program == "codex":
         return strip_resume_flags(argv), cwd, 0, None
+    if program in REPLAY_ALLOWLIST:
+        return argv, cwd, 0, None
     return None, None, None, shlex.join(argv)
 
 
@@ -284,7 +290,9 @@ def live_conversation_ids():
             rollout, _ = codex_rollout(pid)
             if rollout:
                 ids.add(rollout)
-    for registry in glob.glob(os.path.expanduser("~/.claude*/sessions/*.json")):
+    registries = glob.glob(os.path.expanduser("~/.claude*/sessions/*.json"))
+    registries += glob.glob(os.path.join(claude_config_dir("claude"), "sessions", "*.json"))  # $CLAUDE_CONFIG_DIR
+    for registry in sorted(set(registries)):
         try:
             with open(registry) as f:
                 info = json.load(f)
@@ -377,6 +385,20 @@ def write_note_launcher(path, window):
 
 # --- save --------------------------------------------------------------------
 
+def pending_command(pane_pid, fg_pid):
+    """The command a restore launcher in this pane is still counting down to, or None. The launcher runs as the
+    pane's process with its path in argv; during the countdown the foreground is the launcher itself or its
+    `sleep`, and once the command has run the launcher has exec'd a plain shell."""
+    launcher = next((a for a in proc_argv(pane_pid)[1:] if a.startswith(os.path.join(STATE, "restored-"))), None)
+    if not launcher or (fg_pid != pane_pid and proc_comm(fg_pid) != "sleep"):
+        return None
+    try:
+        with open(launcher + PENDING_SUFFIX) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def save(path):
     fields = ["session_name", "window_id", "window_name", "window_active", "window_panes", "pane_pid", "pane_current_path"]
     listing = tmux("list-windows", "-a", "-F", "\t".join("#{%s}" % f for f in fields), check=False)
@@ -397,7 +419,11 @@ def save(path):
             fg_pid = proc_foreground_pgid(shell_pid)
             if fg_pid == shell_pid and proc_comm(shell_pid) not in LAUNCHER_SHELLS | {"fish", "nu"}:
                 shell_pid = 0  # tmux started the program as the pane's command, with no shell around it
-            command, command_cwd, last_active, note = tab_command(shell_pid, fg_pid, cwd)
+            pending = pending_command(int(row["pane_pid"]), fg_pid)
+            if pending:
+                command, command_cwd, last_active, note = (pending[k] for k in ("command", "commandCwd", "lastActive", "note"))
+            else:
+                command, command_cwd, last_active, note = tab_command(shell_pid, fg_pid, cwd)
             windows.append({
                 "title": row["window_name"],
                 "cwd": cwd,
@@ -461,6 +487,9 @@ def launch_session(index, session, launch_dir, deadlines):
             launcher = os.path.join(launch_dir, f"session{index}-window{n}")
             if window["command"]:
                 write_window_launcher(launcher, window, deadlines[id(window)])
+                # What the launcher will run, so a save during its countdown records that rather than the countdown.
+                with open(launcher + PENDING_SUFFIX, "w") as f:
+                    json.dump({k: window[k] for k in ("command", "commandCwd", "lastActive", "note")}, f)
             elif window.get("note"):
                 write_note_launcher(launcher, window)
             else:
