@@ -15,14 +15,6 @@ if [[ -z "$host" ]]; then
   exit 2
 fi
 
-# The remote needs Ghostty's terminfo, or tmux refuses to attach to an xterm-ghostty client. Ghostty ships it, and
-# inside a Ghostty shell infocmp finds it; install it into the remote user's ~/.terminfo once.
-ensure_terminfo() {
-  ssh "$host" 'infocmp xterm-ghostty >/dev/null 2>&1' && return
-  echo "ghostty-tabs: installing xterm-ghostty terminfo on $host" >&2
-  infocmp -x xterm-ghostty | ssh "$host" 'mkdir -p ~/.terminfo && tic -x -o ~/.terminfo -'
-}
-
 # Names are restricted to a safe set, since they are interpolated into a remote shell command and an AppleScript.
 safe_name() {
   [[ "$1" =~ ^[A-Za-z0-9_.-]+$ ]]
@@ -43,14 +35,17 @@ case "${1:-}" in
     exit 0
     ;;
   ?*)
-    ensure_terminfo
     attach "$1"
     ;;
 esac
 
-ensure_terminfo
-# No tmux server (or no sessions) makes list-sessions fail; that is the empty case below, not an error.
-sessions=$(ssh "$host" "tmux list-sessions -F '#{?session_attached,,#{session_name}}' 2>/dev/null || true" | sed '/^$/d')
+# No tmux server yet is the empty case below; any other tmux failure is reported and stops here.
+list='out=$(tmux list-sessions -F "#{?session_attached,,#{session_name}}" 2>&1) || case "$out" in
+  "no server running"*|"error connecting to"*"No such file or directory"*) exit 0 ;;
+  *) printf "%s\n" "$out" >&2; exit 1 ;;
+esac
+printf "%s\n" "$out"'
+sessions=$(ssh "$host" "$list" | sed '/^$/d')
 if [[ -z "$sessions" ]]; then
   echo "ghostty-tabs: every session on $host already has a tab (or there are none): ghostty-tabs --list" >&2
   exit 0

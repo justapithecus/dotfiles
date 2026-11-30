@@ -34,8 +34,9 @@ ghostty-tabs --list       # sessions on the host, marking attached ones
 Closing a tab only detaches; the session keeps running. Run `ghostty-tabs` again after a disconnect or a reboot
 to reopen what's missing; sessions that already have a tab are skipped.
 
-On first use, `ghostty-tabs` installs Ghostty's `xterm-ghostty` terminfo into the remote user's `~/.terminfo`
-(without it, tmux refuses to attach), and macOS asks once to allow the terminal to control Ghostty.
+On first use, macOS asks once to allow the terminal to control Ghostty. `config.ghostty` sets
+`term = xterm-256color`, which every host knows; a host reached with `TERM=xterm-ghostty` instead needs Ghostty's
+terminfo installed there, or tmux refuses to attach.
 
 ### Limits
 
