@@ -8,7 +8,8 @@ Zsh configuration with ZDOTDIR-based layout and Starship prompt.
 - `starship.toml`: Starship prompt configuration.
 - `ssh/`: Managed SSH host entries. `ssh/install.sh` (run by the root installer) copies `ssh/dotfiles.conf` to
   `~/.ssh/dotfiles.conf` and adds `Include ~/.ssh/dotfiles.conf` above the first `Host` line of `~/.ssh/config`,
-  after a timestamped backup. It refuses a linked `~/.ssh/config` or an include inside a `Host` block. The
+  after a backup. Before it changes anything, it refuses a linked or non-regular `~/.ssh/config` or
+  `~/.ssh/dotfiles.conf`, and any other include of `dotfiles.conf` or one inside a `Host` or `Match` block. The
   `kierkegaard` entry needs Tailscale with MagicDNS and Tailscale SSH on that host.
 - `zsh/`: Zsh configuration modules.
 
