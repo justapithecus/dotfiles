@@ -174,10 +174,14 @@ for (const w of workspace.windowList()) {
 }
 print("%s " + JSON.stringify(out));
 """ % token)
-    for _ in range(50):
-        for line in run("journalctl", "--user", "--since", since, "--no-pager", "-o", "cat", check=False).splitlines():
-            if token in line and "print(" not in line:
-                return json.loads(line[line.index(token) + len(token):])
+    for attempt in range(50):
+        # KWin's output normally reaches the user journal, but journald can stop writing that file and keep only the
+        # system journal (readable by systemd-journal/wheel members); after a few tries, look there too.
+        scopes = [["--user"]] if attempt < 10 else [["--user"], []]
+        for scope in scopes:
+            for line in run("journalctl", *scope, "--since", since, "--no-pager", "-o", "cat", check=False).splitlines():
+                if token in line and "print(" not in line:
+                    return json.loads(line[line.index(token) + len(token):])
         time.sleep(0.1)
     raise RuntimeError("could not read window list from KWin")
 
