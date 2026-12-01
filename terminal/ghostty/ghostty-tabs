@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# ghostty-tabs — one native Ghostty tab per tmux session on a remote host (macOS, Ghostty >= 1.3.0).
+#
+#   ghostty-tabs              open a tab for every session nobody is attached to yet
+#   ghostty-tabs SESSION      attach to SESSION in this tab
+#   ghostty-tabs --list       list the host's sessions
+#
+# The host comes from $GHOSTTY_TABS_HOST ([user@]host, anything `ssh` accepts), set outside this repository,
+# e.g. in $ZDOTDIR/.zshrc_custom. See terminal/ghostty/README.md.
+set -euo pipefail
+
+host="${GHOSTTY_TABS_HOST:-}"
+if [[ -z "$host" ]]; then
+  echo "ghostty-tabs: set GHOSTTY_TABS_HOST to the remote [user@]host (e.g. in \$ZDOTDIR/.zshrc_custom)" >&2
+  exit 2
+fi
+
+# Names are restricted to a safe set, since they are interpolated into a remote shell command and an AppleScript.
+safe_name() {
+  # No '.' (tmux cannot target it: `-t =a.b` looks for pane b) and no leading '-' (it would read as an option).
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+}
+
+attach() {
+  safe_name "$1" || { echo "ghostty-tabs: unsupported session name: $1" >&2; exit 2; }
+  exec ssh -t "$host" "tmux attach -t '=$1'"
+}
+
+case "${1:-}" in
+  -h|--help)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  --list)
+    ssh "$host" "tmux list-sessions -F '#{session_name}#{?session_attached, (attached),}'"
+    exit 0
+    ;;
+  ?*)
+    attach "$1"
+    ;;
+esac
+
+# No tmux server yet is the empty case below; any other tmux failure is reported and stops here.
+list='out=$(tmux list-sessions -F "#{?session_attached,,#{session_name}}" 2>&1) || case "$out" in
+  "no server running"*|"error connecting to"*"No such file or directory"*) exit 0 ;;
+  *) printf "%s\n" "$out" >&2; exit 1 ;;
+esac
+printf "%s\n" "$out"'
+sessions=$(ssh "$host" sh -s <<< "$list" | sed '/^$/d')   # sh, whatever the remote login shell
+if [[ -z "$sessions" ]]; then
+  echo "ghostty-tabs: every session on $host already has a tab (or there are none): ghostty-tabs --list" >&2
+  exit 0
+fi
+
+# Each tab runs `ghostty-tabs SESSION`, so attaching goes through the same path as doing it by hand.
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+as='tell application "Ghostty"
+  activate
+  if (count of windows) is 0 then
+    set win to new window with configuration (new surface configuration)
+    set fresh to true
+  else
+    set win to front window
+    set fresh to false
+  end if
+'
+opened=()
+while IFS= read -r s; do
+  safe_name "$s" || { echo "ghostty-tabs: skipping session with unusual name: $s" >&2; continue; }
+  # A window opened just now already has a tab: the first session takes it.
+  as+="  if fresh then
+    set t to selected tab of win
+    set fresh to false
+  else
+    set t to new tab in win with configuration (new surface configuration)
+  end if
+  input text \"'$self' $s\" to focused terminal of t
+  send key \"enter\" to focused terminal of t
+"
+  opened+=("$s")
+done <<< "$sessions"
+as+='end tell'
+(( ${#opened[@]} )) || exit 0
+osascript -e "$as" >/dev/null
+echo "opened tabs: ${opened[*]}"
