@@ -65,6 +65,12 @@ during a window's countdown skips it. A conversation already running elsewhere i
 restore archives its snapshot under `~/.local/state/tmux-session/restored-*`, so a power cut (no shutdown
 save) leaves nothing to restore at the next boot.
 
+`tmux.conf` keeps tmux out of the way so that a terminal tab attached to a session (locally or over SSH) behaves
+like the terminal itself: no status bar, no mouse capture or alternate screen (the terminal's own selection,
+scrolling, and scrollback work), tab titles follow the session name, and copies (OSC 52), notifications, and
+modified keys such as Shift+Enter pass through. The prefix is F12, leaving Ctrl-b to Claude Code; closing the
+tab detaches. Ghostty tabs per session: see `terminal/ghostty/README.md`.
+
 ```sh
 tmux-session save [SNAPSHOT]
 tmux-session restore [SNAPSHOT] [--stagger SECONDS]
