@@ -76,7 +76,7 @@ indefinitely. `tmux-session-autopark.timer` checks every 15 minutes and **parks*
 attached, has printed nothing for 2 hours, and whose processes used under 1 CPU-second per minute since the
 previous check (an agent's silent background job still counts as busy). Parking records the session in
 `~/.local/state/tmux-session/parked.json`, as a shutdown save would, and closes it; `tmux-session unpark NAME`
-(or `ghostty-tabs NAME`) reopens it with its conversation resumed. A session with nothing to resume, only idle
+reopens it with its conversation resumed. A session with nothing to resume, only idle
 shells, is closed without being recorded. Parked sessions stay parked across reboots.
 
 ```sh

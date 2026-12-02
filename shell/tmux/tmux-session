@@ -45,6 +45,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "tmux-session")
@@ -557,10 +558,10 @@ def launch_sessions(sessions, stagger):
     start = time.time()
     deadlines = {key: start + delay for key, delay in delays.items()}
 
-    archive = os.path.join(STATE, "restored-" + time.strftime("%Y%m%d-%H%M%S"))
-    launch_dir = os.path.join(archive, "windows")
     make_private_dir(STATE)
-    make_private_dir(archive)
+    # Unique per call (mkdtemp, 0700): two unparks in the same second must not share launchers.
+    archive = tempfile.mkdtemp(prefix="restored-" + time.strftime("%Y%m%d-%H%M%S") + "-", dir=STATE)
+    launch_dir = os.path.join(archive, "windows")
     make_private_dir(launch_dir)
 
     launched, failed = 0, []
@@ -623,13 +624,21 @@ def attached(name):
     return tmux("display-message", "-p", "-t", f"={name}", "#{session_attached}", check=False) not in ("", "0")
 
 
+def current_session():
+    """The session this process runs in, if any (by its pane, since a client may be looking at another session)."""
+    pane = os.environ.get("TMUX_PANE")
+    if not os.environ.get("TMUX") or not pane:
+        return None
+    return tmux("display-message", "-p", "-t", pane, "#{session_name}", check=False) or None
+
+
 def park(names, detached_only=False):
     """detached_only (autopark): leave alone any session a client is attached to, even one attached just now."""
     if not names:
         if not os.environ.get("TMUX"):
             log("park: name a session, or run it inside one")
             return 2
-        names = [tmux("display-message", "-p", "#{session_name}")]
+        names = [current_session()]
     sessions = record_sessions(set(names)) or []
     for name in sorted(set(names) - {s["name"] for s in sessions}):
         log(f"park: no session named {name}")
@@ -637,6 +646,10 @@ def park(names, detached_only=False):
         sessions = [s for s in sessions if not attached(s["name"])]
     if not sessions:
         return 1
+    # Close the session this runs in last: closing it ends this process.
+    current = current_session()
+    sessions.sort(key=lambda session: session["name"] == current)
+    # Held until the sessions are closed, so an unpark can't reopen one while the original still runs.
     with parked_lock():
         parked = read_json(PARKED, {"sessions": []})
         keep = [s for s in sessions if worth_keeping(s)]
@@ -644,22 +657,17 @@ def park(names, detached_only=False):
         parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in names_kept] + keep
         parked["savedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         write_json(PARKED, parked)  # recorded before anything is closed
-    print_sessions(keep)
-    # Closing the last session would otherwise end the tmux server, which tmux-session.service doesn't restart.
-    tmux("set-option", "-s", "exit-empty", "off", check=False)
-    reattached = []
-    for session in sessions:
-        if detached_only and attached(session["name"]):
-            reattached.append(session["name"])
-            print(f"left open (a client attached meanwhile): {session['name']}")
-            continue
-        tmux("kill-session", "-t", f"={session['name']}", check=False)
-        print(f"{'parked' if session in keep else 'closed (nothing to resume)'}: {session['name']}")
-    if reattached:
-        with parked_lock():
-            parked = read_json(PARKED, {"sessions": []})
-            parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in reattached]
-            write_json(PARKED, parked)
+        print_sessions(keep)
+        # Closing the last session would otherwise end the tmux server, which tmux-session.service doesn't restart.
+        tmux("set-option", "-s", "exit-empty", "off", check=False)
+        for session in sessions:
+            if detached_only and attached(session["name"]):
+                parked["sessions"] = [s for s in parked["sessions"] if s["name"] != session["name"]]
+                write_json(PARKED, parked)
+                print(f"left open (a client attached meanwhile): {session['name']}", flush=True)
+                continue
+            print(f"{'parked' if session in keep else 'closed (nothing to resume)'}: {session['name']}", flush=True)
+            tmux("kill-session", "-t", f"={session['name']}", check=False)
     return 0
 
 
