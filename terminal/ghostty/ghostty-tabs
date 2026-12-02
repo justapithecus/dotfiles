@@ -2,8 +2,8 @@
 # ghostty-tabs — one native Ghostty tab per tmux session on a remote host (macOS, Ghostty >= 1.3.0).
 #
 #   ghostty-tabs              open a tab for every session nobody is attached to yet
-#   ghostty-tabs SESSION      attach to SESSION in this tab
-#   ghostty-tabs --list       list the host's sessions
+#   ghostty-tabs SESSION      attach to SESSION in this tab, unparking it first if tmux-session parked it
+#   ghostty-tabs --list       list the host's sessions, parked ones included
 #
 # The host comes from $GHOSTTY_TABS_HOST ([user@]host, anything `ssh` accepts), set outside this repository,
 # e.g. in $ZDOTDIR/.zshrc_custom. See terminal/ghostty/README.md.
@@ -23,7 +23,10 @@ safe_name() {
 
 attach() {
   safe_name "$1" || { echo "ghostty-tabs: unsupported session name: $1" >&2; exit 2; }
-  exec ssh -t "$host" "tmux attach -t '=$1'"
+  # A parked session is reopened first (tmux-session lives in ~/.local/bin, which a non-interactive ssh
+  # command may not have on PATH). If it is neither live nor parked, tmux attach reports it.
+  exec ssh -t "$host" "tmux has-session -t '=$1' 2>/dev/null ||
+    PATH=\"\$HOME/.local/bin:\$PATH\" tmux-session unpark '$1' >/dev/null 2>&1; exec tmux attach -t '=$1'"
 }
 
 case "${1:-}" in
@@ -32,7 +35,8 @@ case "${1:-}" in
     exit 0
     ;;
   --list)
-    ssh "$host" "tmux list-sessions -F '#{session_name}#{?session_attached, (attached),}'"
+    ssh "$host" "tmux list-sessions -F '#{session_name}#{?session_attached, (attached),}' 2>/dev/null;
+      PATH=\"\$HOME/.local/bin:\$PATH\" tmux-session parked 2>/dev/null | sed 's/\$/ (parked)/'"
     exit 0
     ;;
   ?*)
