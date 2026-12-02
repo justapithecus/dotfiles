@@ -9,7 +9,6 @@ STARTER_URL="https://github.com/LazyVim/starter"
 
 NATIVE=0
 MODE="abort" # abort|backup|overwrite
-YES=0
 
 usage() {
   cat <<'USAGE'
@@ -18,7 +17,8 @@ Usage: nvim/install.sh [--native] [--backup|--overwrite] [--yes]
   --native     Install native build deps (gcc/make/cmake/ninja/pkg-config + rust/cargo)
   --backup     Move existing ~/.config/nvim to ~/.config/nvim.bak.<timestamp>
   --overwrite  Remove existing ~/.config/nvim before installing
-  --yes        Non-interactive; fails unless --backup/--overwrite when config exists
+  --yes        Has no effect (kept for existing callers). An existing config is
+               refused, never replaced interactively, unless --backup/--overwrite is given
 USAGE
 }
 
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     --native) NATIVE=1 ;;
     --backup) MODE="backup" ;;
     --overwrite) MODE="overwrite" ;;
-    --yes) YES=1 ;;
+    --yes) ;; # no effect; kept for existing callers
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown arg: $1" >&2; usage; exit 2 ;;
   esac

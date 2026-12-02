@@ -9,7 +9,7 @@ systemd-managed session.
 ## Install
 
 ```sh
-bash konsole/session/install.sh
+bash terminal/konsole/session/install.sh
 ```
 
 Copies `konsole-session` to `~/.local/bin/` and `konsole-session-restore.service` to

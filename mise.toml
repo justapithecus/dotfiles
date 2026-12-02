@@ -1,0 +1,3 @@
+# Tools that this repository's checks run (bosun.yaml workflows.verify).
+[tools]
+shellcheck = "0.11.0"

@@ -19,7 +19,7 @@ Options:
 - `--native`: Install native build dependencies (gcc, cmake, rust, etc.).
 - `--backup`: Move existing `~/.config/nvim` to a timestamped backup.
 - `--overwrite`: Remove existing `~/.config/nvim` before installing.
-- `--yes`: Non-interactive mode.
+- `--yes`: Has no effect (kept for existing callers). An existing config is refused unless `--backup` or `--overwrite` is given.
 
 ## Overlay structure
 
