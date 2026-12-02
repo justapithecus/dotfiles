@@ -619,7 +619,12 @@ def worth_keeping(session):
     return any(window["command"] or window.get("note") for window in session["windows"])
 
 
-def park(names):
+def attached(name):
+    return tmux("display-message", "-p", "-t", f"={name}", "#{session_attached}", check=False) not in ("", "0")
+
+
+def park(names, detached_only=False):
+    """detached_only (autopark): leave alone any session a client is attached to, even one attached just now."""
     if not names:
         if not os.environ.get("TMUX"):
             log("park: name a session, or run it inside one")
@@ -628,6 +633,8 @@ def park(names):
     sessions = record_sessions(set(names)) or []
     for name in sorted(set(names) - {s["name"] for s in sessions}):
         log(f"park: no session named {name}")
+    if detached_only:
+        sessions = [s for s in sessions if not attached(s["name"])]
     if not sessions:
         return 1
     with parked_lock():
@@ -638,9 +645,21 @@ def park(names):
         parked["savedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         write_json(PARKED, parked)  # recorded before anything is closed
     print_sessions(keep)
+    # Closing the last session would otherwise end the tmux server, which tmux-session.service doesn't restart.
+    tmux("set-option", "-s", "exit-empty", "off", check=False)
+    reattached = []
     for session in sessions:
+        if detached_only and attached(session["name"]):
+            reattached.append(session["name"])
+            print(f"left open (a client attached meanwhile): {session['name']}")
+            continue
         tmux("kill-session", "-t", f"={session['name']}", check=False)
         print(f"{'parked' if session in keep else 'closed (nothing to resume)'}: {session['name']}")
+    if reattached:
+        with parked_lock():
+            parked = read_json(PARKED, {"sessions": []})
+            parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in reattached]
+            write_json(PARKED, parked)
     return 0
 
 
@@ -718,7 +737,7 @@ def autopark(idle_hours):
     write_json(AUTOPARK_STATE, {name: {"at": now, "ticks": s["ticks"]} for name, s in sessions.items()})
     if idle:
         log(f"autopark: {', '.join(idle)}")
-        return park(idle)
+        return park(idle, detached_only=True)
     return 0
 
 
