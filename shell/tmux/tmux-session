@@ -430,7 +430,10 @@ def record_sessions(names=None):
     fields = ["session_name", "window_id", "window_name", "window_active", "window_panes", "pane_pid", "pane_current_path"]
     listing = tmux("list-windows", "-a", "-F", "\t".join("#{%s}" % f for f in fields), check=False)
     if not listing:
-        return None
+        # A server with no sessions (everything parked; exit-empty is off) is an empty record, not a missing one:
+        # saving it must replace an older snapshot, or the next boot would reopen what was parked.
+        running = subprocess.run(["tmux", "list-sessions"], capture_output=True).returncode == 0
+        return [] if running else None
     by_name = {}
     for line in listing.splitlines():
         row = dict(zip(fields, line.split("\t", len(fields) - 1)))
