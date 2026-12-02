@@ -27,12 +27,14 @@ access from the Mac (keys, or Tailscale SSH).
 
 ```sh
 ghostty-tabs              # a tab for every session no client is attached to yet
-ghostty-tabs SESSION      # attach to one session in the current tab
-ghostty-tabs --list       # sessions on the host, marking attached ones
+ghostty-tabs SESSION      # attach to one session in the current tab, unparking it if needed
+ghostty-tabs --list       # sessions on the host, marking attached and parked ones
 ```
 
 Closing a tab only detaches; the session keeps running. Run `ghostty-tabs` again after a disconnect or a reboot
-to reopen what's missing; sessions that already have a tab are skipped.
+to reopen what's missing; sessions that already have a tab are skipped. On a Linux host with `tmux-session`, a
+session left without a tab and idle for 2 hours is parked (see `shell/README.md`): `ghostty-tabs SESSION`
+reopens it, with its conversation resumed. Plain `ghostty-tabs` opens live sessions only.
 
 On first use, macOS asks once to allow the terminal to control Ghostty. `config.ghostty` sets
 `term = xterm-256color`, which every host knows; a host reached with `TERM=xterm-ghostty` instead needs Ghostty's
