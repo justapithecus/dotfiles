@@ -450,7 +450,10 @@ def record_sessions(names=None):
             if fg_pid == shell_pid and proc_comm(shell_pid) not in LAUNCHER_SHELLS | {"fish", "nu"}:
                 shell_pid = 0  # tmux started the program as the pane's command, with no shell around it
             pending = pending_command(int(row["pane_pid"]), fg_pid)
-            if pending:
+            if fg_pid == os.getpgrp():
+                # This very process (`tmux-session park` typed into the window): the window is an idle shell.
+                command = command_cwd = last_active = note = None
+            elif pending:
                 command, command_cwd, last_active, note = (pending[k] for k in ("command", "commandCwd", "lastActive", "note"))
             else:
                 command, command_cwd, last_active, note = tab_command(shell_pid, fg_pid, cwd)
@@ -642,18 +645,18 @@ def park(names, detached_only=False):
             log("park: name a session, or run it inside one")
             return 2
         names = [current_session()]
-    sessions = record_sessions(set(names)) or []
-    for name in sorted(set(names) - {s["name"] for s in sessions}):
-        log(f"park: no session named {name}")
-    if detached_only:
-        sessions = [s for s in sessions if not attached(s["name"])]
-    if not sessions:
-        return 1
-    # Close the session this runs in last: closing it ends this process.
-    current = current_session()
-    sessions.sort(key=lambda session: session["name"] == current)
-    # Held until the sessions are closed, so an unpark can't reopen one while the original still runs.
+    # Held from recording until the sessions are closed, so an unpark can't reopen one in between.
     with parked_lock():
+        sessions = record_sessions(set(names)) or []
+        for name in sorted(set(names) - {s["name"] for s in sessions}):
+            log(f"park: no session named {name}")
+        if detached_only:
+            sessions = [s for s in sessions if not attached(s["name"])]
+        if not sessions:
+            return 1
+        # Close the session this runs in last: closing it ends this process.
+        current = current_session()
+        sessions.sort(key=lambda session: session["name"] == current)
         parked = read_json(PARKED, {"sessions": []})
         keep = [s for s in sessions if worth_keeping(s)]
         # Replace any older record under these names, including one a shell-only session now closes.
@@ -661,6 +664,11 @@ def park(names, detached_only=False):
         parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in processed] + keep
         parked["savedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         write_json(PARKED, parked)  # recorded before anything is closed
+        # A snapshot not yet restored (left by a power cut or a failed restore) would reopen them at the next boot.
+        snapshot = read_json(DEFAULT_SNAPSHOT, None)
+        if snapshot and any(s.get("name") in processed for s in snapshot.get("sessions", [])):
+            snapshot["sessions"] = [s for s in snapshot["sessions"] if s.get("name") not in processed]
+            write_json(DEFAULT_SNAPSHOT, snapshot)
         print_sessions(keep)
         # Closing the last session would otherwise end the tmux server, which tmux-session.service doesn't restart.
         tmux("set-option", "-s", "exit-empty", "off", check=False)
