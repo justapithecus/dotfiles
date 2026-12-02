@@ -653,8 +653,9 @@ def park(names, detached_only=False):
     with parked_lock():
         parked = read_json(PARKED, {"sessions": []})
         keep = [s for s in sessions if worth_keeping(s)]
-        names_kept = {s["name"] for s in keep}
-        parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in names_kept] + keep
+        # Replace any older record under these names, including one a shell-only session now closes.
+        processed = {s["name"] for s in sessions}
+        parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in processed] + keep
         parked["savedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         write_json(PARKED, parked)  # recorded before anything is closed
         print_sessions(keep)
@@ -712,7 +713,7 @@ def tree_cpu_ticks(root, children):
 
 
 def autopark(idle_hours):
-    listing = tmux("list-panes", "-a", "-F", "#{session_name}\t#{session_attached}\t#{window_activity}\t#{pane_pid}",
+    listing = tmux("list-panes", "-a", "-F", "#{session_name}\t#{session_id}\t#{session_attached}\t#{window_activity}\t#{pane_pid}",
                    check=False)
     if not listing:
         return 0
@@ -725,8 +726,10 @@ def autopark(idle_hours):
             pass
     sessions = {}
     for line in listing.splitlines():
-        name, attached, activity, pane_pid = line.split("\t")
-        s = sessions.setdefault(name, {"attached": False, "activity": 0, "ticks": 0})
+        name, session_id, attached, activity, pane_pid = line.split("\t")
+        s = sessions.setdefault(name, {"attached": False, "activity": 0, "ticks": 0, "key": [session_id]})
+        # Identifies this process tree: a reboot, a recreated session, or a replaced pane process starts over.
+        s["key"].append(f"{pane_pid}:{proc_start_ticks(int(pane_pid))}")
         s["attached"] |= attached != "0"
         s["activity"] = max(s["activity"], int(activity or 0))
         s["ticks"] += tree_cpu_ticks(int(pane_pid), children)
@@ -735,14 +738,18 @@ def autopark(idle_hours):
     previous = read_json(AUTOPARK_STATE, {})
     idle = []
     for name, s in sessions.items():
+        s["key"] = " ".join(sorted(s["key"]))
         before = previous.get(name)
-        if s["attached"] or now - s["activity"] < idle_hours * 3600 or not before or now - before["at"] < 60:
+        if s["attached"] or now - s["activity"] < idle_hours * 3600 or not before or before.get("key") != s["key"] \
+                or now - before["at"] < 60:
             continue
         # Pane output stops while an agent's background job runs silently; the job still shows up as CPU time.
-        per_minute = (s["ticks"] - before["ticks"]) / hz / ((now - before["at"]) / 60)
-        if per_minute < AUTOPARK_CPU_SECONDS_PER_MINUTE:
+        # A drop (a busy descendant left the tree) proves nothing either way: wait for the next check.
+        used = s["ticks"] - before["ticks"]
+        per_minute = used / hz / ((now - before["at"]) / 60)
+        if used >= 0 and per_minute < AUTOPARK_CPU_SECONDS_PER_MINUTE:
             idle.append(name)
-    write_json(AUTOPARK_STATE, {name: {"at": now, "ticks": s["ticks"]} for name, s in sessions.items()})
+    write_json(AUTOPARK_STATE, {name: {"at": now, "ticks": s["ticks"], "key": s["key"]} for name, s in sessions.items()})
     if idle:
         log(f"autopark: {', '.join(idle)}")
         return park(idle, detached_only=True)
