@@ -341,7 +341,9 @@ def write_window_launcher(path, window, deadline):
         command = f"(mkdir -p -- {shlex.quote(run_dir)} && cd -- {shlex.quote(run_dir)} && exec {command})"
     elif window["commandCwd"] and window["commandCwd"] != window["cwd"]:
         command = f"(cd -- {shlex.quote(window['commandCwd'])} && exec {command})"
-    label = " ".join(window["command"][:3]).replace("\n", " ")[:60]
+    # The window's name, not the command: a long countdown line wraps in a narrow pane, and \r then only rewinds
+    # the last wrapped row, so every tick prints the line again.
+    label = window_name(window["title"])[:40]
     skipped = f"tmux-session: skipped {label}; to run it now: TMUX_SESSION_DELAY=0 {path}"
     write_launcher(path, [
         f"#!{script_shell} -i",
