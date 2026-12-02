@@ -341,8 +341,8 @@ def write_window_launcher(path, window, deadline):
         command = f"(mkdir -p -- {shlex.quote(run_dir)} && cd -- {shlex.quote(run_dir)} && exec {command})"
     elif window["commandCwd"] and window["commandCwd"] != window["cwd"]:
         command = f"(cd -- {shlex.quote(window['commandCwd'])} && exec {command})"
-    # The window's name, not the command: a long countdown line wraps in a narrow pane, and \r then only rewinds
-    # the last wrapped row, so every tick prints the line again.
+    # The window's name, not the command, keeps the countdown short; autowrap is also off while it runs, since a
+    # line wider than the pane would wrap and \r only rewinds the last wrapped row, reprinting the line every tick.
     label = window_name(window["title"])[:40]
     skipped = f"tmux-session: skipped {label}; to run it now: TMUX_SESSION_DELAY=0 {path}"
     write_launcher(path, [
@@ -355,6 +355,7 @@ def write_window_launcher(path, window, deadline):
         "else",
         f"  deadline={int(deadline)}",
         "fi",
+        "printf '\\033[?7l'",  # DECAWM off: an overlong countdown is cut at the pane edge instead of wrapping
         "while :; do",
         '  left=$(( deadline - $(date +%s) ))',
         '  [ "$left" -gt 0 ] || break',
@@ -363,7 +364,7 @@ def write_window_launcher(path, window, deadline):
         '  [ -n "$skip" ] && break',
         "done",
         "trap - INT",
-        "printf '\\r\\033[K'",
+        "printf '\\r\\033[K\\033[?7h'",
         'if [ -z "$skip" ]; then',
         f"  {command}",
         "else",
