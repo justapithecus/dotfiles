@@ -31,12 +31,15 @@ if [[ "$(uname -s)" == "Linux" ]] && systemctl --user show-environment >/dev/nul
   UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   mkdir -p "$HOME/.local/bin" "$UNIT_DIR"
   install -m 0755 "$SCRIPT_DIR/tmux-session" "$HOME/.local/bin/tmux-session"
-  install -m 0644 "$SCRIPT_DIR/tmux-session.service" "$UNIT_DIR/tmux-session.service"
+  for unit in tmux-session.service tmux-session-autopark.service tmux-session-autopark.timer; do
+    install -m 0644 "$SCRIPT_DIR/$unit" "$UNIT_DIR/$unit"
+  done
   systemctl --user daemon-reload
   # Start it now too: its shutdown save covers only a running unit, so sessions already open would otherwise be
   # lost at the next reboot. A tmux server that is already up is kept as is.
   systemctl --user enable --now tmux-session.service
-  echo "  ✔ tmux-session installed and tmux-session.service enabled and started"
+  systemctl --user enable --now tmux-session-autopark.timer
+  echo "  ✔ tmux-session installed; tmux-session.service and tmux-session-autopark.timer enabled and started"
   if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != "yes" ]]; then
     echo "  → tmux-session.service starts at boot only with lingering: loginctl enable-linger $USER"
   fi

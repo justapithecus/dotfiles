@@ -16,10 +16,26 @@ Usage:
       start one every SECONDS (default %(stagger)d), most recently active conversation first. Ctrl-C in a window
       during its countdown skips that window's command.
 
-SNAPSHOT defaults to %(snapshot)s.
+  tmux-session park [SESSION...]
+      Record SESSION (default: the current one) in the parked list and close it, freeing everything running in
+      it. A session with nothing to resume (only idle shells) is closed without being recorded.
+
+  tmux-session unpark [SESSION...] [--stagger SECONDS]
+      Reopen parked sessions (default: all of them), detached, as `restore` does, and drop them from the list.
+
+  tmux-session parked
+      List the parked sessions.
+
+  tmux-session autopark [--idle HOURS]
+      Park every session that has no client attached, has printed nothing for HOURS (default %(idle)g), and
+      whose processes used under %(cpu)g CPU-second per minute since the previous run. tmux-session-autopark.timer
+      runs it every 15 minutes; a session is parked at the earliest on its second check.
+
+SNAPSHOT defaults to %(snapshot)s; the parked list is %(parked)s.
 tmux-session.service runs `restore` at startup whenever that file exists, keeps the tmux server up, and runs
 `save` at shutdown.
 """
+import fcntl
 import glob
 import json
 import os
@@ -29,10 +45,15 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "tmux-session")
 DEFAULT_SNAPSHOT = os.path.join(STATE, "snapshot.json")
+PARKED = os.path.join(STATE, "parked.json")
+AUTOPARK_STATE = os.path.join(STATE, "autopark.json")
+AUTOPARK_IDLE_HOURS = 2
+AUTOPARK_CPU_SECONDS_PER_MINUTE = 1  # an idle Claude Code or Codex uses well under this; one at work uses more
 STAGGER_SECONDS = 20
 CODEX_SESSIONS = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
 PRIVILEGED = {"sudo", "doas", "pkexec", "su", "run0"}
@@ -44,6 +65,8 @@ PENDING_SUFFIX = ".pending.json"
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 __doc__ %= {"stagger": STAGGER_SECONDS, "snapshot": DEFAULT_SNAPSHOT.replace(os.path.expanduser("~"), "~", 1),
+            "parked": PARKED.replace(os.path.expanduser("~"), "~", 1), "idle": AUTOPARK_IDLE_HOURS,
+            "cpu": AUTOPARK_CPU_SECONDS_PER_MINUTE,
             "replay": ", ".join(sorted(REPLAY_ALLOWLIST))}
 
 
@@ -402,16 +425,20 @@ def pending_command(pane_pid, fg_pid):
         return None
 
 
-def save(path):
+def record_sessions(names=None):
+    """Snapshot entries for the live sessions named (all if None); None when no tmux server is running."""
     fields = ["session_name", "window_id", "window_name", "window_active", "window_panes", "pane_pid", "pane_current_path"]
     listing = tmux("list-windows", "-a", "-F", "\t".join("#{%s}" % f for f in fields), check=False)
     if not listing:
-        log("no tmux server running; nothing saved")  # keep whatever snapshot is already there
-        return
+        # A server with no sessions (everything parked; exit-empty is off) is an empty record, not a missing one:
+        # saving it must replace an older snapshot, or the next boot would reopen what was parked.
+        running = subprocess.run(["tmux", "list-sessions"], capture_output=True).returncode == 0
+        return [] if running else None
     by_name = {}
     for line in listing.splitlines():
         row = dict(zip(fields, line.split("\t", len(fields) - 1)))
-        by_name.setdefault(row["session_name"], []).append(row)
+        if names is None or row["session_name"] in names:
+            by_name.setdefault(row["session_name"], []).append(row)
 
     sessions = []
     for name, rows in by_name.items():
@@ -423,7 +450,10 @@ def save(path):
             if fg_pid == shell_pid and proc_comm(shell_pid) not in LAUNCHER_SHELLS | {"fish", "nu"}:
                 shell_pid = 0  # tmux started the program as the pane's command, with no shell around it
             pending = pending_command(int(row["pane_pid"]), fg_pid)
-            if pending:
+            if fg_pid == os.getpgrp():
+                # This very process (`tmux-session park` typed into the window): the window is an idle shell.
+                command = command_cwd = last_active = note = None
+            elif pending:
                 command, command_cwd, last_active, note = (pending[k] for k in ("command", "commandCwd", "lastActive", "note"))
             else:
                 command, command_cwd, last_active, note = tab_command(shell_pid, fg_pid, cwd)
@@ -441,17 +471,10 @@ def save(path):
             "activeWindow": next((i for i, row in enumerate(rows) if row["window_active"] == "1"), 0),
             "windows": windows,
         })
+    return sessions
 
-    # Only tighten our own state dir; a caller-chosen directory keeps its permissions (the file itself is still
-    # created 0600 by the umask set in main).
-    if os.path.dirname(path) == STATE:
-        make_private_dir(STATE)
-    else:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".tmp", "w") as f:
-        json.dump({"savedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "sessions": sessions}, f, indent=2)
-    os.replace(path + ".tmp", path)
 
+def print_sessions(sessions):
     for session in sessions:
         print(f"session {session['name']}: {len(session['windows'])} windows")
         for j, window in enumerate(session["windows"], 1):
@@ -463,6 +486,25 @@ def save(path):
                 command = "(shell)"
             split = " (split; active pane only)" if window["splits"] else ""
             print(f"  {j:>2}. {window['title'][:28]:<28} {command}{split}")
+
+
+def save(path):
+    sessions = record_sessions()
+    if sessions is None:
+        log("no tmux server running; nothing saved")  # keep whatever snapshot is already there
+        return
+
+    # Only tighten our own state dir; a caller-chosen directory keeps its permissions (the file itself is still
+    # created 0600 by the umask set in main).
+    if os.path.dirname(path) == STATE:
+        make_private_dir(STATE)
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump({"savedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "sessions": sessions}, f, indent=2)
+    os.replace(path + ".tmp", path)
+
+    print_sessions(sessions)
     print(f"saved {sum(len(s['windows']) for s in sessions)} windows in {len(sessions)} sessions to {path}")
 
 
@@ -510,37 +552,41 @@ def launch_session(index, session, launch_dir, deadlines):
     return name
 
 
-def restore(path, stagger):
-    with open(path) as f:
-        snapshot = json.load(f)
-
+def launch_sessions(sessions, stagger):
+    """Open snapshot sessions detached. Returns the archive directory and the sessions that failed to open."""
     live = live_conversation_ids()
-    for session in snapshot["sessions"]:
+    for session in sessions:
         for window in session["windows"]:
             if window["command"] and live & set(UUID_RE.findall(" ".join(window["command"]))):
                 log(f"'{window['title']}' is already running elsewhere; opening a plain shell instead")
                 window["command"] = window["commandCwd"] = None
-    delays = stagger_schedule(snapshot["sessions"], stagger)
+    delays = stagger_schedule(sessions, stagger)
     start = time.time()
     deadlines = {key: start + delay for key, delay in delays.items()}
 
-    archive = os.path.join(STATE, "restored-" + time.strftime("%Y%m%d-%H%M%S"))
-    launch_dir = os.path.join(archive, "windows")
     make_private_dir(STATE)
-    make_private_dir(archive)
+    # Unique per call (mkdtemp, 0700): two unparks in the same second must not share launchers.
+    archive = tempfile.mkdtemp(prefix="restored-" + time.strftime("%Y%m%d-%H%M%S") + "-", dir=STATE)
+    launch_dir = os.path.join(archive, "windows")
     make_private_dir(launch_dir)
 
     launched, failed = 0, []
-    for i, session in enumerate(snapshot["sessions"], 1):
+    for i, session in enumerate(sessions, 1):
         try:
             log(f"session {i}: {launch_session(i, session, launch_dir, deadlines)}")
             launched += 1
         except Exception as e:  # one bad session must not cost the others
             log(f"session {i}: {e}")
             failed.append(session)
-
-    shutil.move(path, os.path.join(archive, "snapshot.json"))
     log(f"restored {launched} sessions; {len(delays)} commands start over {max(delays.values(), default=0)}s; archived in {archive}")
+    return archive, failed
+
+
+def restore(path, stagger):
+    with open(path) as f:
+        snapshot = json.load(f)
+    archive, failed = launch_sessions(snapshot["sessions"], stagger)
+    shutil.move(path, os.path.join(archive, "snapshot.json"))
     if failed:
         # Leave only the sessions that didn't open, so the next restore retries just those.
         with open(path + ".tmp", "w") as f:
@@ -548,6 +594,176 @@ def restore(path, stagger):
         os.replace(path + ".tmp", path)
         log(f"{len(failed)} sessions failed; kept them in {path} to retry")
         return 1
+    return 0
+
+
+# --- park --------------------------------------------------------------------
+
+def write_json(path, data):
+    make_private_dir(STATE)
+    with open(path + ".tmp", "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(path + ".tmp", path)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def parked_lock():
+    """park, unpark and the autopark timer all rewrite the parked list: one at a time."""
+    make_private_dir(STATE)
+    lock = open(os.path.join(STATE, "parked.lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def worth_keeping(session):
+    return any(window["command"] or window.get("note") for window in session["windows"])
+
+
+def attached(name):
+    return tmux("display-message", "-p", "-t", f"={name}", "#{session_attached}", check=False) not in ("", "0")
+
+
+def current_session():
+    """The session this process runs in, if any (by its pane, since a client may be looking at another session)."""
+    pane = os.environ.get("TMUX_PANE")
+    if not os.environ.get("TMUX") or not pane:
+        return None
+    return tmux("display-message", "-p", "-t", pane, "#{session_name}", check=False) or None
+
+
+def park(names, detached_only=False):
+    """detached_only (autopark): leave alone any session a client is attached to, even one attached just now."""
+    if not names:
+        if not os.environ.get("TMUX"):
+            log("park: name a session, or run it inside one")
+            return 2
+        names = [current_session()]
+    # Held from recording until the sessions are closed, so an unpark can't reopen one in between.
+    with parked_lock():
+        sessions = record_sessions(set(names)) or []
+        for name in sorted(set(names) - {s["name"] for s in sessions}):
+            log(f"park: no session named {name}")
+        if detached_only:
+            sessions = [s for s in sessions if not attached(s["name"])]
+        if not sessions:
+            return 1
+        # Close the session this runs in last: closing it ends this process.
+        current = current_session()
+        sessions.sort(key=lambda session: session["name"] == current)
+        parked = read_json(PARKED, {"sessions": []})
+        keep = [s for s in sessions if worth_keeping(s)]
+        # Replace any older record under these names, including one a shell-only session now closes.
+        processed = {s["name"] for s in sessions}
+        parked["sessions"] = [s for s in parked["sessions"] if s["name"] not in processed] + keep
+        parked["savedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        write_json(PARKED, parked)  # recorded before anything is closed
+        # A snapshot not yet restored (left by a power cut or a failed restore) would reopen them at the next boot.
+        snapshot = read_json(DEFAULT_SNAPSHOT, None)
+        if snapshot and any(s.get("name") in processed for s in snapshot.get("sessions", [])):
+            snapshot["sessions"] = [s for s in snapshot["sessions"] if s.get("name") not in processed]
+            write_json(DEFAULT_SNAPSHOT, snapshot)
+        print_sessions(keep)
+        # Closing the last session would otherwise end the tmux server, which tmux-session.service doesn't restart.
+        tmux("set-option", "-s", "exit-empty", "off", check=False)
+        for session in sessions:
+            if detached_only and attached(session["name"]):
+                parked["sessions"] = [s for s in parked["sessions"] if s["name"] != session["name"]]
+                write_json(PARKED, parked)
+                print(f"left open (a client attached meanwhile): {session['name']}", flush=True)
+                continue
+            print(f"{'parked' if session in keep else 'closed (nothing to resume)'}: {session['name']}", flush=True)
+            tmux("kill-session", "-t", f"={session['name']}", check=False)
+    return 0
+
+
+def unpark(names, stagger):
+    with parked_lock():
+        parked = read_json(PARKED, {"sessions": []})
+        wanted = set(names) if names else {s["name"] for s in parked["sessions"]}
+        picked = [s for s in parked["sessions"] if s["name"] in wanted]
+        for name in sorted(wanted - {s["name"] for s in picked}):
+            log(f"unpark: no parked session named {name}")
+        if not picked:
+            return 1
+        archive, failed = launch_sessions(picked, stagger)
+        write_json(os.path.join(archive, "snapshot.json"), dict(parked, sessions=picked))
+        parked["sessions"] = [s for s in parked["sessions"] if s not in picked or s in failed]
+        write_json(PARKED, parked)
+    return 1 if failed else 0
+
+
+def list_parked():
+    for session in read_json(PARKED, {"sessions": []})["sessions"]:
+        print(session["name"])
+    return 0
+
+
+def tree_cpu_ticks(root, children):
+    """CPU time of a process and all its descendants, live and reaped."""
+    total, stack, seen = 0, [root], set()
+    while stack:
+        pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            total += sum(int(x) for x in fields[11:15])  # utime stime cutime cstime
+        except (OSError, IndexError, ValueError):
+            continue
+        stack.extend(children.get(pid, ()))
+    return total
+
+
+def autopark(idle_hours):
+    listing = tmux("list-panes", "-a", "-F", "#{session_name}\t#{session_id}\t#{session_attached}\t#{window_activity}\t#{pane_pid}",
+                   check=False)
+    if not listing:
+        return 0
+    children = {}
+    for pid in pids():
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                children.setdefault(int(f.read().rsplit(")", 1)[1].split()[1]), []).append(pid)
+        except (OSError, IndexError, ValueError):
+            pass
+    sessions = {}
+    for line in listing.splitlines():
+        name, session_id, attached, activity, pane_pid = line.split("\t")
+        s = sessions.setdefault(name, {"attached": False, "activity": 0, "ticks": 0, "key": [session_id]})
+        # Identifies this process tree: a reboot, a recreated session, or a replaced pane process starts over.
+        s["key"].append(f"{pane_pid}:{proc_start_ticks(int(pane_pid))}")
+        s["attached"] |= attached != "0"
+        s["activity"] = max(s["activity"], int(activity or 0))
+        s["ticks"] += tree_cpu_ticks(int(pane_pid), children)
+
+    now, hz = time.time(), os.sysconf("SC_CLK_TCK")
+    previous = read_json(AUTOPARK_STATE, {})
+    idle = []
+    for name, s in sessions.items():
+        s["key"] = " ".join(sorted(s["key"]))
+        before = previous.get(name)
+        if s["attached"] or now - s["activity"] < idle_hours * 3600 or not before or before.get("key") != s["key"] \
+                or now - before["at"] < 60:
+            continue
+        # Pane output stops while an agent's background job runs silently; the job still shows up as CPU time.
+        # A drop (a busy descendant left the tree) proves nothing either way: wait for the next check.
+        used = s["ticks"] - before["ticks"]
+        per_minute = used / hz / ((now - before["at"]) / 60)
+        if used >= 0 and per_minute < AUTOPARK_CPU_SECONDS_PER_MINUTE:
+            idle.append(name)
+    write_json(AUTOPARK_STATE, {name: {"at": now, "ticks": s["ticks"], "key": s["key"]} for name, s in sessions.items()})
+    if idle:
+        log(f"autopark: {', '.join(idle)}")
+        return park(idle, detached_only=True)
     return 0
 
 
@@ -561,6 +777,17 @@ def main(argv):
         i = args.index("--stagger")
         stagger = float(args[i + 1])
         del args[i:i + 2]
+    if action == "park":
+        return park(args)
+    if action == "unpark":
+        return unpark(args, stagger)
+    if action == "parked":
+        return list_parked()
+    if action == "autopark":
+        idle = AUTOPARK_IDLE_HOURS
+        if "--idle" in args:
+            idle = float(args[args.index("--idle") + 1])
+        return autopark(idle)
     path = os.path.abspath(args[0]) if args else DEFAULT_SNAPSHOT
     if action == "save":
         save(path)

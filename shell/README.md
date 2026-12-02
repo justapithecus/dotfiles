@@ -71,9 +71,21 @@ scrolling, and scrollback work), tab titles follow the session name, and copies 
 modified keys such as Shift+Enter pass through. The prefix is F12, leaving Ctrl-b to Claude Code; closing the
 tab detaches. Ghostty tabs per session: see `terminal/ghostty/README.md`.
 
+Closing a tab leaves its session running, so a session nobody returns to would hold its agent and memory
+indefinitely. `tmux-session-autopark.timer` checks every 15 minutes and **parks** a session that has no client
+attached, has printed nothing for 2 hours, and whose processes used under 1 CPU-second per minute since the
+previous check (an agent's silent background job still counts as busy). Parking records the session in
+`~/.local/state/tmux-session/parked.json`, as a shutdown save would, and closes it; `tmux-session unpark NAME`
+reopens it with its conversation resumed. A session with nothing to resume, only idle
+shells, is closed without being recorded. Parked sessions stay parked across reboots.
+
 ```sh
 tmux-session save [SNAPSHOT]
 tmux-session restore [SNAPSHOT] [--stagger SECONDS]
+tmux-session park [SESSION...]          # default: the current session
+tmux-session unpark [SESSION...] [--stagger SECONDS]   # default: all parked sessions
+tmux-session parked
+tmux-session autopark [--idle HOURS]    # what the timer runs; HOURS defaults to 2
 ```
 
 ## Prompt
