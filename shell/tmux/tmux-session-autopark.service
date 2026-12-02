@@ -1,0 +1,7 @@
+[Unit]
+Description=Park tmux sessions nobody is attached to and that have gone idle
+# Parking records a session for `tmux-session unpark` and closes it; see `tmux-session --help`.
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/tmux-session autopark
