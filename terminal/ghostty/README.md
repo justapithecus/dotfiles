@@ -36,6 +36,10 @@ to reopen what's missing; sessions that already have a tab are skipped. On a Lin
 session left without a tab and idle for 2 hours is parked (see `shell/README.md`): `ghostty-tabs SESSION`
 reopens it, with its conversation resumed. Plain `ghostty-tabs` opens live sessions only.
 
+Attaching goes through `tmux-session attach` on the host when it is installed: it clears the tab and fills its
+scrollback with the session's history (up to tmux's `history-limit`) before tmux takes over, so scrolling up in
+the tab shows everything the session printed, not just what arrived since the attach.
+
 On first use, macOS asks once to allow the terminal to control Ghostty. `config.ghostty` sets
 `term = xterm-256color`, which every host knows; a host reached with `TERM=xterm-ghostty` instead needs Ghostty's
 terminfo installed there, or tmux refuses to attach.

@@ -23,11 +23,13 @@ safe_name() {
 
 attach() {
   safe_name "$1" || { echo "ghostty-tabs: unsupported session name: $1" >&2; exit 2; }
-  # A parked session is reopened first (tmux-session lives in ~/.local/bin, which a non-interactive ssh
-  # command may not have on PATH). If it is neither live nor parked, tmux attach reports it. Run by sh, whatever
-  # the remote login shell; the script can't come on stdin, which tmux attach needs as the terminal.
-  # One line: csh rejects a newline inside quotes.
-  local script='tmux has-session -t "=$1" 2>/dev/null || PATH="$HOME/.local/bin:$PATH" tmux-session unpark "$1" >/dev/null 2>&1; exec tmux attach -t "=$1"'
+  # tmux-session attach unparks the session if needed and fills the tab's scrollback with its history, so
+  # attaching keeps the host's logic on the host (it lives in ~/.local/bin, which a non-interactive ssh command
+  # may not have on PATH). Without tmux-session, or with an older one that rejects attach as a usage error
+  # (status 2), plain tmux attach, after that older helper's unpark; any other status is the session's own end,
+  # such as a detach. Run by sh, whatever the remote login shell; the script can't come on stdin, which tmux
+  # attach needs as the terminal. One line: csh rejects a newline inside quotes.
+  local script='PATH="$HOME/.local/bin:$PATH"; if command -v tmux-session >/dev/null 2>&1; then tmux-session attach "$1"; rc=$?; [ "$rc" -eq 2 ] || exit "$rc"; tmux has-session -t "=$1" 2>/dev/null || tmux-session unpark "$1" >/dev/null 2>&1; fi; exec tmux attach -t "=$1"'
   exec ssh -t "$host" "sh -c '$script' sh $1"
 }
 
