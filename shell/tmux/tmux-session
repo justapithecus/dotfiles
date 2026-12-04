@@ -721,9 +721,11 @@ def attach(name):
     # The active pane's history and screen, with colors; -J joins wrapped lines so the tab rewraps them at its own
     # width. Clear the tab and its scrollback first, so reattaching doesn't stack copies. Of the screen printed
     # here, tmux then redraws the visible part in place.
-    history = tmux("capture-pane", "-p", "-e", "-J", "-S", "-", "-t", f"={name}:", check=False)
+    # Bytes as tmux gives them: a pane's history need not be valid text in this process's locale.
+    history = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-J", "-S", "-", "-t", f"={name}:"],
+                             capture_output=True).stdout.rstrip(b"\n")
     out = sys.stdout.buffer
-    out.write(b"\033[H\033[2J\033[3J" + history.encode("utf-8", "surrogateescape"))
+    out.write(b"\033[H\033[2J\033[3J" + history)
     out.flush()
     os.execvp("tmux", ["tmux", "attach-session", "-t", f"={name}"])
 
