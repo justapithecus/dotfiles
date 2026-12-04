@@ -575,22 +575,22 @@ def launch_sessions(sessions, stagger):
     launch_dir = os.path.join(archive, "windows")
     make_private_dir(launch_dir)
 
-    launched, failed = 0, []
+    launched, failed = [], []
     for i, session in enumerate(sessions, 1):
         try:
-            log(f"session {i}: {launch_session(i, session, launch_dir, deadlines)}")
-            launched += 1
+            launched.append(launch_session(i, session, launch_dir, deadlines))
+            log(f"session {i}: {launched[-1]}")
         except Exception as e:  # one bad session must not cost the others
             log(f"session {i}: {e}")
             failed.append(session)
-    log(f"restored {launched} sessions; {len(delays)} commands start over {max(delays.values(), default=0)}s; archived in {archive}")
-    return archive, failed
+    log(f"restored {len(launched)} sessions; {len(delays)} commands start over {max(delays.values(), default=0)}s; archived in {archive}")
+    return archive, failed, launched
 
 
 def restore(path, stagger):
     with open(path) as f:
         snapshot = json.load(f)
-    archive, failed = launch_sessions(snapshot["sessions"], stagger)
+    archive, failed, _ = launch_sessions(snapshot["sessions"], stagger)
     shutil.move(path, os.path.join(archive, "snapshot.json"))
     if failed:
         # Leave only the sessions that didn't open, so the next restore retries just those.
@@ -688,7 +688,8 @@ def park(names, detached_only=False):
     return 0
 
 
-def unpark(names, stagger):
+def unpark(names, stagger, launched=None):
+    """launched, if given, collects the names the sessions reopened under (launch_session may rename one)."""
     with parked_lock():
         parked = read_json(PARKED, {"sessions": []})
         wanted = set(names) if names else {s["name"] for s in parked["sessions"]}
@@ -697,7 +698,9 @@ def unpark(names, stagger):
             log(f"unpark: no parked session named {name}")
         if not picked:
             return 1
-        archive, failed = launch_sessions(picked, stagger)
+        archive, failed, opened = launch_sessions(picked, stagger)
+        if launched is not None:
+            launched.extend(opened)
         write_json(os.path.join(archive, "snapshot.json"), dict(parked, sessions=picked))
         parked["sessions"] = [s for s in parked["sessions"] if s not in picked or s in failed]
         write_json(PARKED, parked)
@@ -709,12 +712,14 @@ def attach(name):
         log("attach: already inside tmux")
         return 2
     if not has_session(name):
+        opened = []
         with open(os.devnull, "w") as quiet:  # unpark's progress lines would only be cleared away below
             stderr, sys.stderr = sys.stderr, quiet
             try:
-                unpark([name], STAGGER_SECONDS)
+                unpark([name], STAGGER_SECONDS, opened)
             finally:
                 sys.stderr = stderr
+        name = opened[0] if opened else name  # reopened under a tmux-safe name if it had '.' or ':'
     if not has_session(name):
         log(f"attach: no session or parked session named {name}")
         return 1
