@@ -718,14 +718,21 @@ def attach(name):
     if not has_session(name):
         log(f"attach: no session or parked session named {name}")
         return 1
-    # The active pane's history and screen, with colors; -J joins wrapped lines so the tab rewraps them at its own
-    # width. Clear the tab and its scrollback first, so reattaching doesn't stack copies. Of the screen printed
-    # here, tmux then redraws the visible part in place.
-    # Bytes as tmux gives them: a pane's history need not be valid text in this process's locale.
-    history = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-J", "-S", "-", "-t", f"={name}:"],
-                             capture_output=True).stdout.rstrip(b"\n")
+    # The active pane's history (the lines above its screen), with colors; -J joins wrapped lines so the tab
+    # rewraps them at its own width. Bytes as tmux gives them: history need not be valid text in this locale.
+    # The tab and its scrollback are cleared first, so reattaching doesn't stack copies.
     out = sys.stdout.buffer
-    out.write(b"\033[H\033[2J\033[3J" + history)
+    out.write(b"\033[H\033[2J\033[3J")
+    if tmux("display-message", "-p", "-t", f"={name}:", "#{history_size}", check=False) not in ("", "0"):
+        history = subprocess.run(["tmux", "capture-pane", "-p", "-e", "-J", "-S", "-", "-E", "-1", "-t", f"={name}:"],
+                                 capture_output=True).stdout.rstrip(b"\n")
+        # Then a screen's height of newlines, less one: they scroll every history line still on screen into the
+        # scrollback (and no more), so tmux's redraw, whatever the pane's size, overwrites none of them.
+        try:
+            rows = os.get_terminal_size(sys.stdout.fileno()).lines
+        except OSError:
+            rows = 24
+        out.write(history + b"\n" + b"\n" * (rows - 1))
     out.flush()
     os.execvp("tmux", ["tmux", "attach-session", "-t", f"={name}"])
 
