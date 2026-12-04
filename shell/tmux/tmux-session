@@ -26,6 +26,11 @@ Usage:
   tmux-session parked
       List the parked sessions.
 
+  tmux-session attach SESSION
+      Attach to SESSION from a terminal tab, unparking it first if it is parked. The tab is cleared and given the
+      session's history before tmux takes over: attaching draws only the visible screen, so without it the
+      terminal's own scrollback would hold nothing from before the attach.
+
   tmux-session autopark [--idle HOURS]
       Park every session that has no client attached, has printed nothing for HOURS (default %(idle)g), and
       whose processes used under %(cpu)g CPU-second per minute since the previous run. tmux-session-autopark.timer
@@ -699,6 +704,30 @@ def unpark(names, stagger):
     return 1 if failed else 0
 
 
+def attach(name):
+    if os.environ.get("TMUX"):
+        log("attach: already inside tmux")
+        return 2
+    if not has_session(name):
+        with open(os.devnull, "w") as quiet:  # unpark's progress lines would only be cleared away below
+            stderr, sys.stderr = sys.stderr, quiet
+            try:
+                unpark([name], STAGGER_SECONDS)
+            finally:
+                sys.stderr = stderr
+    if not has_session(name):
+        log(f"attach: no session or parked session named {name}")
+        return 1
+    # The active pane's history and screen, with colors; -J joins wrapped lines so the tab rewraps them at its own
+    # width. Clear the tab and its scrollback first, so reattaching doesn't stack copies. Of the screen printed
+    # here, tmux then redraws the visible part in place.
+    history = tmux("capture-pane", "-p", "-e", "-J", "-S", "-", "-t", f"={name}:", check=False)
+    out = sys.stdout.buffer
+    out.write(b"\033[H\033[2J\033[3J" + history.encode("utf-8", "surrogateescape"))
+    out.flush()
+    os.execvp("tmux", ["tmux", "attach-session", "-t", f"={name}"])
+
+
 def list_parked():
     for session in read_json(PARKED, {"sessions": []})["sessions"]:
         print(session["name"])
@@ -781,6 +810,11 @@ def main(argv):
         return park(args)
     if action == "unpark":
         return unpark(args, stagger)
+    if action == "attach":
+        if len(args) != 1:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return attach(args[0])
     if action == "parked":
         return list_parked()
     if action == "autopark":

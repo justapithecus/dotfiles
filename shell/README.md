@@ -89,6 +89,7 @@ tmux-session restore [SNAPSHOT] [--stagger SECONDS]
 tmux-session park [SESSION...]          # default: the current session
 tmux-session unpark [SESSION...] [--stagger SECONDS]   # default: all parked sessions
 tmux-session parked
+tmux-session attach SESSION              # unpark if needed, fill the tab's scrollback, attach
 tmux-session autopark [--idle HOURS]    # what the timer runs; HOURS defaults to 2
 ```
 
